@@ -417,7 +417,10 @@ jobs:
           [[ -n "$IMG" ]] || { echo "!! 无 _minimal.img 可压缩"; exit 1; }
           # COMPRESS_OUTPUTIMAGE=sha,img 只出裸镜像；此处统一压一次 xz（唯一一次）
           sudo xz -T0 -k "$IMG"
-          sha256sum *_minimal.img *_minimal.img.xz 2>/dev/null || true
+          # 与 GG 同口径：生成 .img.xz.sha / .img.sha 三件套随 Release 发布
+          sudo sha256sum "$IMG.xz" | sudo tee "$IMG.xz.sha" >/dev/null
+          sudo sha256sum "$IMG" | sudo tee "$IMG.sha" >/dev/null
+          sudo sha256sum -c "$IMG.xz.sha" "$IMG.sha"
           du -sh .
 
       - name: 上传镜像
@@ -426,29 +429,72 @@ jobs:
           name: g68-plus-inextos-image
           path: build-framework/output/images/*.img.xz
 
-  # ── Release（tag 触发或每日构建成功后）─────────────────────────
-  release:
-    name: 发布 Release
-    needs: [build]
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Download image
-        uses: actions/download-artifact@v4
-        with:
-          name: g68-plus-inextos-image
-          path: dist
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: g68plus-${{ github.run_number }}
-          name: iNextOS for NSY G68 Plus #${{ github.run_number }}
-          body: |
-            自动构建产物（DTB 快验 92 条判据 + 控制台门禁 + 镜像启动/挂根闭环自证全绿）。
-            - 板型：NSY G68 Plus（RK3568，AX3000 Router）
-            - 网口：双千兆 → RTL8367S 5 口交换（EEE 已在 DTS 关闭）
-            - WiFi：MT7916 PCIe；NVMe：M.2 走 PCIe
-            - 根存储：eMMC
-            实机验收命令见仓库 README §实机验收。
-          files: dist/*.xz
-          generate_release_notes: false
+      # ── 发布 Release（构建成功即发；照抄 GG 已验证写法，不靠 schedule/dispatch 触发）──
+      - name: Publish GitHub Release（固件正式发布）
+        # 构建成功 ⇒ 把 .img.xz + 双 sha256 发成 GitHub Release（永久保留，不随 Artifacts 过期）。
+        # tag 规则：g68plus-<UTC日期>-r<run_number>，同名 tag 重跑用 --clobber 覆盖资产。
+        # 预检四条（任一不过即红，绝不带病发布）：文件齐/非空、大小≤2GiB（Release 单文件上限）、
+        # .xz.sha 与 .img.xz 实际内容一致、三件套同目录。
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          IMGDIR=build-framework/output/images
+          ls -lh "$IMGDIR"/ || { echo "!! images 目录不存在"; exit 1; }
+          IMGXZ=$(ls "$IMGDIR"/*.img.xz 2>/dev/null | head -n1)
+          [ -n "$IMGXZ" ] || { echo "!! 未找到 .img.xz 产物"; exit 1; }
+          # 预检 1：三件套存在且非空（${IMGXZ%.xz}.sha 是压缩前 .img 的校验，也一并发布留档）
+          for f in "$IMGXZ" "$IMGXZ.sha" "${IMGXZ%.xz}.sha"; do
+            [ -s "$f" ] || { echo "!! 缺产物或空文件: $f"; exit 1; }
+          done
+          # 预检 2：大小上限（GitHub Release 单资产 2GiB）
+          SIZE=$(stat -c%s "$IMGXZ")
+          echo "镜像大小: $SIZE 字节"
+          [ "$SIZE" -le $((2 * 1024 * 1024 * 1024)) ] \
+            || { echo "!! .img.xz 超过 2GiB 上限，无法作为 Release 资产（需分卷方案，先人工介入）"; exit 1; }
+          # 预检 3：校验文件与实际内容一致（防止空壳/截断）
+          ( cd "$IMGDIR" && sha256sum -c "$(basename "$IMGXZ").sha" )
+          # 预检 4：同一目录（gh 按相对路径上传）
+          [ "$(dirname "$IMGXZ")" = "$IMGDIR" ] || { echo "!! 产物路径异常"; exit 1; }
+          echo "✅ 预检 4/4 通过，开始发布"
+          IMGBASE=$(basename "$IMGXZ")
+          TAG="g68plus-$(date -u +%Y%m%d)-r${GITHUB_RUN_NUMBER}"
+          ROCEOS_V=$(sed -n 's/^version:[[:space:]]*//p' j86/official-roceos.txt | head -1)
+          UP_SHA=$(head -c 12 j86/last-upstream-sha 2>/dev/null || echo unknown)
+          {
+            echo "## iNextOS for NSY G68 Plus（Rockchip RK3568）"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "|---|---|"
+            echo "| 镜像 | \`$IMGBASE\`（$SIZE 字节） |"
+            echo "| 构建框架 | jjm2473/armbian-easepi @ easepi-v26.02（上游指纹 \`${UP_SHA}\`） |"
+            echo "| 内核 | vendor 6.1（rk-6.1-rkr5.1），板级 DTS 走 rk35xx-vendor-6.1/dt/ |"
+            echo "| roceos 载荷 | v${ROCEOS_V}（official-roceos.txt pin） |"
+            echo "| 自证 | DTB 92 条判据全绿 + 镜像挂根闭环（boot.scr ↔ p2 UUID ↔ fdtfile ↔ G68 DTB ↔ MT7916 固件）+ EEE DTS 侧关闭 |"
+            echo "| 硬件 | 双千兆 → RTL8367S 5 口；MT7916 PCIe WiFi；M.2 NVMe；eMMC；UART2 1500000 |"
+            echo "| 校验 | \`${IMGBASE}.sha\`（.img.xz，下载后 \`sha256sum -c\` 用它）/ \`${IMGBASE%.xz}.sha\`（压缩前 .img 留档） |"
+            echo ""
+            echo "### 刷机"
+            echo "1. 下载 \`${IMGBASE}\` 与 \`${IMGBASE}.sha\`，放同一目录后 \`sha256sum -c ${IMGBASE}.sha\` 校验；"
+            echo "2. 解压后写入 TF 卡（≥32G）：\`xzcat ${IMGBASE%.xz} | sudo dd of=/dev/sdX bs=4M status=progress\`（Windows 用 balenaEtcher 直接写 .xz）；"
+            echo "3. 插卡上电，浏览器访问 \`板子IP\` 进入 iNextOS。"
+          } > /tmp/rel_notes.md
+          # gh 必须显式 -R：工作区根不是 git 仓库（仓库分别签出到 j86/ 与 build-framework/），
+          # 不带 -R 时 gh 试图从 git remote 推断仓库 → "fatal: not a git repository"。
+          R="-R $GITHUB_REPOSITORY"
+          if gh $R release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG 已存在 ⇒ 覆盖资产"
+            gh $R release upload "$TAG" "$IMGXZ" "$IMGXZ.sha" "${IMGXZ%.xz}.sha" --clobber
+          else
+            gh $R release create "$TAG" "$IMGXZ" "$IMGXZ.sha" "${IMGXZ%.xz}.sha" \
+              --title "iNextOS G68 Plus · $TAG" \
+              --notes-file /tmp/rel_notes.md
+          fi
+          # 发布后回读自证：资产三件齐 + 可访问，才算真发布成功。
+          for f in "$IMGXZ" "$IMGXZ.sha" "${IMGXZ%.xz}.sha"; do
+            a="$(basename "$f")"
+            gh $R release view "$TAG" --json assets -q '.assets[].name' | grep -Fxq "$a" \
+              || { echo "!! 发布后回读缺资产: $a"; exit 1; }
+          done
+          echo "✅ 已发布并回读验证：https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"

@@ -1,3 +1,3 @@
-d61a95016252d57969a36a6f79184b1ff2df433d4f3fe1830ee379a96d4c3b88  factory/rk3568-nsy-g68-plus.dts.vendor-mainline-6.6
-e5cd0622d9575c1ea385c21b815f75e4aa7ee5674b3ef1d9174e845179030ed7  factory/rk3568-roc-k40pro.dtsi.inextos-vendor-6.1
-e83cb8ae43846afa4496da5fa7e01808e41a2e9bd508e857db2131b4b9816b7a  factory/rk3568-roc-k40pro.dts.inextos-vendor-6.1
+d61a95016252d57969a36a6f79184b1ff2df433d4f3fe1830ee379a96d4c3b88  rk3568-nsy-g68-plus.dts.vendor-mainline-6.6
+e5cd0622d9575c1ea385c21b815f75e4aa7ee5674b3ef1d9174e845179030ed7  rk3568-roc-k40pro.dtsi.inextos-vendor-6.1
+e83cb8ae43846afa4496da5fa7e01808e41a2e9bd508e857db2131b4b9816b7a  rk3568-roc-k40pro.dts.inextos-vendor-6.1

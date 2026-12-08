@@ -17,11 +17,11 @@ run python3 tools/board-parity-check.py --selftest
 run python3 tools/console-rootfs-gate.py --selftest
 run bash -n tools/verify-image-gate.sh
 run bash -n extensions/g68-plus-roceos.sh
-run sh -c 'sha256sum -c factory/SHA256SUMS'
-# CI 静态自证：build.yml 的指纹校验必须与本脚本同口径（从仓库根读
-# factory/SHA256SUMS）。旧写法在 factory 子目录内执行会找不到文件，
-# 2026-12-08 CI 踩过。只匹配 run: 行，避免被注释里的警示文字误伤。
-run sh -c 'grep -q "run: cd j86 && sha256sum -c factory/SHA256SUMS" .github/workflows/build.yml && ! grep -q "run: cd j86/factory" .github/workflows/build.yml'
+# 指纹校验：标准口径 = SHA256SUMS 内路径无前缀 + 从 factory 子目录执行（对齐 GG/A588）
+run sh -c 'cd factory && sha256sum -c SHA256SUMS'
+# CI 静态自证：指纹校验必须是标准口径（SUMS 无前缀 + cd factory 执行），
+# 不能退回"从仓库根读 factory/SHA256SUMS"的非标准写法。
+run sh -c 'grep -q "cd j86/factory" .github/workflows/build.yml && grep -q "sha256sum -c SHA256SUMS" .github/workflows/build.yml && ! grep -q "sha256sum -c factory/SHA256SUMS" .github/workflows/build.yml'
 # CI 静态自证：整机构建必须显式 KERNEL_CONFIGURE=no，否则 Armbian 框架
 # interactive_config_ask_kernel_configure() 在无 TTY 的 CI 弹 dialog → exit 43
 # （2026-12-08 CI 踩过）。同时确认 BOARD/BRANCH/RELEASE/BUILD_MINIMAL 都在。

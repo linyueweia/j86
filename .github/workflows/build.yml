@@ -107,7 +107,9 @@ jobs:
         run: python3 j86/tools/console-rootfs-gate.py /tmp/${{ env.BOOT_FDT }}
 
       - name: 基线件指纹校验（防误替换）
-        run: cd j86/factory && sha256sum -c SHA256SUMS
+        # SHA256SUMS 内路径相对仓库根（factory/xxx），必须在 j86/ 根执行；
+        # cd j86/factory 会找不到文件（与 verify-all.sh 同口径）
+        run: cd j86 && sha256sum -c factory/SHA256SUMS
 
       - name: 上传编译产物 DTB
         uses: actions/upload-artifact@v4

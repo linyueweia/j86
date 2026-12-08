@@ -18,6 +18,10 @@ run python3 tools/console-rootfs-gate.py --selftest
 run bash -n tools/verify-image-gate.sh
 run bash -n extensions/g68-plus-roceos.sh
 run sh -c 'sha256sum -c factory/SHA256SUMS'
+# CI 静态自证：build.yml 的指纹校验必须与本脚本同口径（从仓库根读
+# factory/SHA256SUMS）。旧写法在 factory 子目录内执行会找不到文件，
+# 2026-12-08 CI 踩过。只匹配 run: 行，避免被注释里的警示文字误伤。
+run sh -c 'grep -q "run: cd j86 && sha256sum -c factory/SHA256SUMS" .github/workflows/build.yml && ! grep -q "run: cd j86/factory" .github/workflows/build.yml'
 echo
 if [[ "$FAIL" == 0 ]]; then
   echo "==== ✅ 所有本地门禁通过 ===="

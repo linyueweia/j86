@@ -25,16 +25,20 @@ run sh -c 'grep -q "cd j86/factory" .github/workflows/build.yml && grep -q "sha2
 # CI 静态自证：整机构建必须显式 KERNEL_CONFIGURE=no，否则 Armbian 框架
 # interactive_config_ask_kernel_configure() 在无 TTY 的 CI 弹 dialog → exit 43
 # （2026-12-08 CI 踩过）。同时确认 BOARD/BRANCH/RELEASE/BUILD_MINIMAL 都在。
-run sh -c 'for k in KERNEL_CONFIGURE=no BOARD=g68-plus BRANCH=current RELEASE= BUILD_MINIMAL=yes; do grep -q "$k" .github/workflows/build.yml || exit 1; done'
+run sh -c 'for k in KERNEL_CONFIGURE=no BOARD=g68-plus BRANCH=vendor RELEASE= BUILD_MINIMAL=yes; do grep -q "$k" .github/workflows/build.yml || exit 1; done'
 # CI 静态自证：整机构建前必须 docker/setup-qemu-action 注册 binfmt_misc，
 # 否则 GitHub-hosted runner 容器无权限挂载 binfmt_misc → exit 1；
 # 且镜像门禁必须在补 armbianEnv 后用 --mounts 模式（技能 SOP §6）。
 # 2026-12-08 CI 踩过（照抄兄弟仓 GG 的已验证装配）。
 run sh -c 'grep -q "docker/setup-qemu-action" .github/workflows/build.yml && grep -q "verify-image-gate.sh --mounts" .github/workflows/build.yml && grep -q "rootdev=UUID" .github/workflows/build.yml'
-# CI 静态自证：标准五 job 链必须齐全。upstream（框架跟踪）+ roceos（官方在线跟版）
+# CI 静态自证：标准 job 链必须齐全。upstream（框架跟踪）+ roceos（官方在线跟版）
 # 是"持续跟上官方"的标准能力，四兄弟仓全有；j86 初版漏掉这两个 job 被用户当场指出。
-# 缺任一 job / 缺跟版脚本 / 缺两处 pin / last-upstream-sha 非纯 SHA ⇒ 红。
-run sh -c 'for j in upstream roceos dtb build release; do grep -q "^  $j:" .github/workflows/build.yml || exit 1; done'
+# 注意：GG/A588 等兄弟仓只有 4 个顶层 job（upstream/roceos/dtb/build），
+# 整机 release 是在 build job 末尾内嵌 step（if: success()）发布的，不是独立 job。
+# j86 旧版用独立 release job + if: schedule||dispatch，push 构建成功也不发 release（2026-12-08 踩过）。
+# 判据对齐 GG：4 个顶层 job + build 内嵌 gh release 发布 step。
+run sh -c 'for j in upstream roceos dtb build; do grep -q "^  $j:" .github/workflows/build.yml || exit 1; done'
+run sh -c 'grep -q "Publish GitHub Release" .github/workflows/build.yml && grep -q "gh \$R release create" .github/workflows/build.yml && ! grep -q "^  release:" .github/workflows/build.yml'
 run sh -c 'grep -q "check-roceos.py" .github/workflows/build.yml && grep -q "roceos-sync.py" .github/workflows/build.yml && grep -q "payload_url" .github/workflows/build.yml'
 run sh -c 'grep -q "ROCEOS_PAYLOAD_SHA256" extensions/g68-plus-roceos.sh && grep -q "^version:" official-roceos.txt && grep -q "\"j86\"" tools/roceos-sync.py'
 run sh -c 'python3 -c "import re,sys; s=open(\"last-upstream-sha\").read().strip(); sys.exit(0 if re.fullmatch(r\"[0-9a-f]{40}\", s) else 1)"'

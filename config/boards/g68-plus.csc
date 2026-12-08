@@ -5,8 +5,12 @@ BOARD_NAME="NSY G68 Plus"
 BOARD_VENDOR="nsy"
 BOARDFAMILY="rk35xx"
 BOARD_MAINTAINER=""
-KERNEL_TARGET="current,edge"
-KERNEL_TEST_TARGET="current"
+# KERNEL_TARGET 必须是 vendor：框架的 rk35xx.conf 里只有 BRANCH=vendor 才走
+# rk-6.1-rkr5.1 + KERNELPATCHDIR=rk35xx-vendor-6.1（我们的板级 DTS 就在这个 patch 目录）。
+# current=mainline 6.18（KERNELPATCHDIR=linux-rockchip64-current），编出的 dtb 包里
+# 没有 g68-plus.dtb —— 镜像刷机必挂（2026-12-08 CI 踩过：DTB 快验绿但整机镜像缺 DTB）。
+KERNEL_TARGET="vendor"
+KERNEL_TEST_TARGET="vendor"
 FULL_DESKTOP="yes"
 BOOT_LOGO="desktop"
 BOOT_FDT_FILE="rockchip/rk3568-g68-plus.dtb"

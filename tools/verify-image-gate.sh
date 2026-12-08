@@ -116,9 +116,14 @@ else
 fi
 
 # ── ④ DTB ───────────────────────────────────────────────────
+# 先用 armbianEnv 的 fdtfile 精确路径；找不到再在 dtb/ 下递归搜同名文件
+# （框架 postinst 会把 dtb-<ver> rename 成 dtb，但不同版本可能仍留版本后缀子目录）。
 DTB="$M1/dtb/rockchip/rk3568-g68-plus.dtb"
-if [[ -f "$DTB" ]]; then
-	ok "dtb 在位（$(stat -c %s "$DTB") B）"
+if [[ ! -f "$DTB" ]]; then
+	DTB=$(find "$M1/dtb" -type f -name 'rk3568-g68-plus.dtb' 2>/dev/null | head -1)
+fi
+if [[ -n "$DTB" && -f "$DTB" ]]; then
+	ok "dtb 在位（$DTB，$(stat -c %s "$DTB") B）"
 	if command -v fdtget >/dev/null 2>&1; then
 		model=$(fdtget -t s "$DTB" / model 2>/dev/null)
 		[[ -n "$model" ]] && ok "dtb model = $model" || bad "dtb 读不出 model（损坏？）"

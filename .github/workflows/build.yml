@@ -337,7 +337,7 @@ jobs:
           #   后续 post-process 要挂载镜像改 armbianEnv，故此处只出 sha,img 不预压 xz
           ./compile.sh build \
             BOARD=g68-plus \
-            BRANCH=current \
+            BRANCH=vendor \
             RELEASE=${{ env.RELEASE }} \
             BUILD_MINIMAL=yes \
             BUILD_DESKTOP=no \

@@ -1,0 +1,212 @@
+name: Build iNextOS for NSY G68 Plus（上游跟踪 / DTB 快验 / 整机构建 / 镜像自证 / Release）
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "任务：auto=全链 / dtb=只快验 / build=只构建"
+        required: true
+        default: auto
+        type: choice
+        options: [auto, dtb, build]
+  push:
+    branches: [main]
+    paths:
+      - 'config/**'
+      - 'patch/**'
+      - 'extensions/**'
+      - 'tools/**'
+      - 'factory/**'
+      - '.github/workflows/build.yml'
+  schedule:
+    - cron: '17 2 * * *'   # 每日跟上游框架 / DDR / PCIe 凭据
+
+concurrency:
+  group: j86-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  BOARD: g68-plus
+  BOOT_FDT: rk3568-g68-plus.dtb
+  RELEASE: trixie
+  KERNEL_TREE: armbian/linux-rockchip
+  KERNEL_BRANCH: rk-6.1-rkr5.1
+
+jobs:
+  # ── DTB 快验：三道门禁 + 内核树同款 dtc 编译，全绿才进整机 ──────────
+  dtb:
+    name: DTB 快验（板级判据 + 控制台门禁 + 真实编译）
+    if: |
+      (github.event_name != 'workflow_dispatch' || inputs.task == 'auto' || inputs.task == 'dtb' || inputs.task == 'build')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: j86
+
+      - name: Install dtc / cpp
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq device-tree-compiler
+          dtc --version
+
+      - name: 判据自测（负例不响 = 判据没在干活）
+        run: |
+          set -e
+          echo "--- dts-lint 自测 + 板级 DTS 语法门 ---"
+          python3 j86/tools/dts-lint.py --selftest
+          python3 j86/tools/dts-lint.py \
+            j86/patch/kernel/rk35xx-vendor-6.1/dt/rk3568-g68-plus.dts \
+            j86/patch/kernel/rk35xx-vendor-6.1/dt/rk3568-g68-plus.dtsi
+          echo "--- board-parity-check 自测（合成 DTB + 逐属性篡改负例）---"
+          python3 j86/tools/board-parity-check.py --selftest
+          echo "--- console-rootfs-gate 自测 ---"
+          python3 j86/tools/console-rootfs-gate.py --selftest
+
+      - name: 取内核树 dts / dt-bindings（codeload tar 片段，零缓存）
+        run: |
+          set -e
+          curl -fL --retry 3 -o /tmp/kern.tar.gz \
+            "https://codeload.github.com/${{ env.KERNEL_TREE }}/tar.gz/refs/heads/${{ env.KERNEL_BRANCH }}"
+          ls -lh /tmp/kern.tar.gz
+          mkdir -p kern
+          tar -xzf /tmp/kern.tar.gz -C kern --strip-components=1 --wildcards \
+            '*/arch/arm64/boot/dts/rockchip/*' \
+            '*/include/dt-bindings/*' \
+            '*/include/uapi/linux/*' \
+            '*/scripts/dtc/include-prefixes/*'
+
+      - name: 内核同款 cpp + dtc -@ 编译板级 DTB
+        run: |
+          set -e
+          cp j86/patch/kernel/rk35xx-vendor-6.1/dt/rk3568-g68-plus.dts \
+             j86/patch/kernel/rk35xx-vendor-6.1/dt/rk3568-g68-plus.dtsi \
+             kern/arch/arm64/boot/dts/rockchip/
+          cd kern
+          cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+            -I scripts/dtc/include-prefixes \
+            -I arch/arm64/boot/dts/rockchip \
+            -I include/dt-bindings \
+            -I include \
+            arch/arm64/boot/dts/rockchip/rk3568-g68-plus.dts -o /tmp/board.prev.dts
+          # -@ 必须带：vendor 树 pinctrl 带 /omit-if-no-ref/，缺 -@ 静默丢整族组
+          dtc -@ -I dts -O dtb -o /tmp/${{ env.BOOT_FDT }} /tmp/board.prev.dts
+          ls -l /tmp/${{ env.BOOT_FDT }}
+          md5sum /tmp/${{ env.BOOT_FDT }}
+
+      - name: 板级判据（92 条）
+        run: python3 j86/tools/board-parity-check.py /tmp/${{ env.BOOT_FDT }}
+
+      - name: 控制台/挂根门禁
+        run: python3 j86/tools/console-rootfs-gate.py /tmp/${{ env.BOOT_FDT }}
+
+      - name: 基线件指纹校验（防误替换）
+        run: cd j86/factory && sha256sum -c SHA256SUMS
+
+      - name: 上传编译产物 DTB
+        uses: actions/upload-artifact@v4
+        with:
+          name: g68-plus-dtb
+          path: /tmp/${{ env.BOOT_FDT }}
+
+  # ── 整机构建：iNextOS 框架整机构建 + 镜像启动/挂根闭环自证 ──────────
+  build:
+    name: 整机构建 + 镜像自证
+    needs: [dtb]
+    if: |
+      (github.event_name != 'workflow_dispatch' || inputs.task == 'auto' || inputs.task == 'build')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout board adaptation
+        uses: actions/checkout@v4
+        with:
+          path: j86
+
+      - name: Checkout iNextOS 框架（easepi-v26.02）
+        uses: actions/checkout@v4
+        with:
+          repository: jjm2473/armbian-easepi
+          ref: easepi-v26.02
+          path: build-framework
+          submodules: recursive
+
+      - name: 注入板级文件到框架
+        run: |
+          set -e
+          F=build-framework
+          cp j86/config/boards/g68-plus.csc "$F/config/boards/"
+          mkdir -p "$F/userpatches/kernel/rk35xx-vendor-6.1"
+          cp -a j86/patch/kernel/rk35xx-vendor-6.1/dt/* \
+            "$F/userpatches/kernel/rk35xx-vendor-6.1/"
+          cp j86/extensions/g68-plus-roceos.sh "$F/extensions/"
+          # 扩展白名单必须含 g68-plus-roceos（skill 10.5）
+          grep -q 'g68-plus-roceos' "$F/extensions/g68-plus-roceos.sh"
+
+      - name: 整机构建
+        run: |
+          set -e
+          cd build-framework
+          # ENABLE_EXTENSIONS 白名单；BUILD_MINIMAL=yes 与官方 minimal 同口径
+          ./compile.sh build \
+            BOARD=g68-plus \
+            BRANCH=current \
+            RELEASE=${{ env.RELEASE }} \
+            BUILD_MINIMAL=yes \
+            ENABLE_EXTENSIONS="istorenext,g68-plus-roceos"
+          echo "===产物==="
+          ls -lh output/images/
+
+      - name: 镜像启动/挂根闭环自证（8 项）
+        run: |
+          set -e
+          IMG=$(ls build-framework/output/images/*_minimal.img 2>/dev/null | head -1)
+          [[ -n "$IMG" ]] || { echo "!! 未找到 _minimal 镜像"; exit 1; }
+          echo "镜像: $IMG"
+          sudo bash j86/tools/verify-image-gate.sh "$IMG"
+
+      - name: 出包核对（体积 + sha256）
+        run: |
+          set -e
+          cd build-framework/output/images
+          sha256sum *.img *.img.xz 2>/dev/null || true
+          du -sh .
+
+      - name: 上传镜像
+        uses: actions/upload-artifact@v4
+        with:
+          name: g68-plus-inextos-image
+          path: build-framework/output/images/*.img.xz
+
+  # ── Release（tag 触发或每日构建成功后）─────────────────────────
+  release:
+    name: 发布 Release
+    needs: [build]
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download image
+        uses: actions/download-artifact@v4
+        with:
+          name: g68-plus-inextos-image
+          path: dist
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: g68plus-${{ github.run_number }}
+          name: iNextOS for NSY G68 Plus #${{ github.run_number }}
+          body: |
+            自动构建产物（DTB 快验 92 条判据 + 控制台门禁 + 镜像启动/挂根闭环自证全绿）。
+            - 板型：NSY G68 Plus（RK3568，AX3000 Router）
+            - 网口：双千兆 → RTL8367S 5 口交换（EEE 已在 DTS 关闭）
+            - WiFi：MT7916 PCIe；NVMe：M.2 走 PCIe
+            - 根存储：eMMC
+            实机验收命令见仓库 README §实机验收。
+          files: dist/*.xz
+          generate_release_notes: false

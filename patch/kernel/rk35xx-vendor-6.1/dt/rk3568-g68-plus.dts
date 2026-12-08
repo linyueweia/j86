@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * RK3568 NSY-G68 Plus — 板级子件。
+ * 根 compatible 必须与 G68plus 原厂件第二串一致（nsy,g68-plus），
+ * 引导器 BOOT_FDT_FILE 指向 rk3568-g68-plus.dtb。
+ *
+ * ROCEOS-BRINGUP 说明：
+ *   - WiFi=MT7916(PCIe)：内核 mt76/mt7915e 枚举，不写死 wlan platdata 的
+ *     wifi_chip_type（那是给 SDIO/BCM 系列用的）；WL_REG_ON 在 .dtsi 里由
+ *     wireless_wlan.keep_wifi_power_on 拉高，固件由 extension 安装。
+ *   - 原厂 DTS 注释明确「两条 pcie reset gpio 与 NSY 不同，需支持拆分的 U-Boot，
+ *     否则开启挂死」——见 boot/README.md 的 U-Boot 门禁与 DDR 固件核对项。
+ */
+
+/dts-v1/;
+
+#include "rk3568-g68-plus.dtsi"
+
+/ {
+	compatible = "nsy,g68-plus", "rockchip,rk3568";
+	model = "NSY-G68 AX3000 Router";
+};
+
+/* MT7916 WiFi 走 PCIe（哪个通道由实机枚举确认；此处保留三口全开，不预设 slot） */
+&pcie2x1 {
+	status = "okay";
+};
+
+&pcie3x1 {
+	status = "okay";
+};
+
+&pcie3x2 {
+	status = "okay";
+};

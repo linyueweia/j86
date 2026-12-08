@@ -1,0 +1,4 @@
+# roceos 载荷指纹唯一真源（可选：无载荷则出最小可行镜像）
+# payload_sha256= 由 CI 跟版写入；当前未获取官方 G68plus 载荷，留空表示 optional
+payload_sha256=
+source=optional

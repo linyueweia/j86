@@ -279,10 +279,28 @@ jobs:
         run: |
           set -e
           F=build-framework
-          cp j86/config/boards/g68-plus.csc "$F/config/boards/"
-          mkdir -p "$F/userpatches/kernel/rk35xx-vendor-6.1"
-          cp -a j86/patch/kernel/rk35xx-vendor-6.1/dt/* \
-            "$F/userpatches/kernel/rk35xx-vendor-6.1/"
+          cp -v j86/config/boards/g68-plus.csc "$F/config/boards/"
+          # DTS 必须注入到框架的 patch/kernel/<KERNELPATCHDIR>/dt/，且保留 dt/ 层级。
+          # 框架的 rk35xx-vendor-6.1/0000.patching_config.yaml 里
+          #   dts-directories: { source: "dt", target: "arch/arm64/boot/dts/rockchip" }
+          # 只从 patch 目录的 dt/ 子目录拷 DTS 并自动补 Makefile。
+          # 拍平到 userpatches/kernel/.../ 根目录（旧错法）会让框架找不到 dt/，
+          # DTS 不进内核 → dtb 包无 g68-plus.dtb → 镜像缺 dtb 刷机必挂（GG 同款注入法）。
+          mkdir -p "$F/patch/kernel/rk35xx-vendor-6.1/dt"
+          cp -v j86/patch/kernel/rk35xx-vendor-6.1/dt/rk3568-g68-plus.dts \
+                "$F/patch/kernel/rk35xx-vendor-6.1/dt/"
+          cp -v j86/patch/kernel/rk35xx-vendor-6.1/dt/rk3568-g68-plus.dtsi \
+                "$F/patch/kernel/rk35xx-vendor-6.1/dt/"
+          echo "--- injected DTS:"
+          ls -l "$F/patch/kernel/rk35xx-vendor-6.1/dt/"
+          # 硬断言：框架 patching_config 必须从 dt/ 拷 DTS，且板级 DTS 已就位。
+          # 缺 dt/ 层级或放错目录 → DTS 不进内核 → 镜像缺 dtb 刷机必挂；
+          # 这里几十秒就红，不要等 1 小时编译完才在镜像门禁发现。
+          PC="$F/patch/kernel/rk35xx-vendor-6.1/0000.patching_config.yaml"
+          { grep -q 'dts-directories' "$PC" && grep -qE 'source:[[:space:]]*"dt"' "$PC"; } \
+            || { echo "!! 框架 patching_config 无 dts-directories source:dt（DTS 不会被编进内核）"; exit 1; }
+          [[ -f "$F/patch/kernel/rk35xx-vendor-6.1/dt/rk3568-g68-plus.dts" ]] \
+            || { echo "!! 板级 DTS 未注入到 patch/.../dt/"; exit 1; }
           cp j86/extensions/g68-plus-roceos.sh "$F/extensions/"
           # 扩展白名单必须含 g68-plus-roceos（skill 10.5）
           grep -q 'g68-plus-roceos' "$F/extensions/g68-plus-roceos.sh"

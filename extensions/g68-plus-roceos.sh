@@ -8,12 +8,16 @@
 #      固件走 /lib/firmware/mediatek/mt7915*，由 armbian-firmware 提供，
 #      不建 bcmdhd 软链；WL_REG_ON 上电在 DTS 的 wireless_wlan 节点完成。
 #   ② 网卡全部走 DTS（gmac0/gmac1→RTL8367S + PCIe），无运行时补丁件。
-#   ③ roceos 网页后台载荷为可选：有 ${USERPATCHES_PATH}/overlay/roceos-payload.tar.gz
-#      才装（指纹须与 official-roceos.txt 一致）；无载荷则出最小可行镜像并在
-#      自证里如实判定，绝不伪造载荷或用假 sha256。
+#   ③ roceos 网页后台载荷：CI 的 roceos job 会下官方载荷到
+#      ${USERPATCHES_PATH}/overlay/roceos-payload.tar.gz，本扩展按硬编码 pin 校验后安装。
+#      保留 optional 兜底（本地构建无载荷时出最小可行镜像并如实告警），绝不伪造载荷/假 sha。
 #
 # 启用白名单：ENABLE_EXTENSIONS 必须含 g68-plus-roceos（skill 10.5）。
 # ══════════════════════════════════════════════════════════════════════════
+
+# 载荷 sha256（必须与 official-roceos.txt 的 payload_sha256 同值，CI 有断言）。
+# 由 tools/roceos-sync.py 跟版时自动改写这唯一一行——勿手改。
+ROCEOS_PAYLOAD_SHA256="cc645987c8a356644a509a50646effe4205f70c5cb85d1ce900a9e7c0a41db75"
 
 function post_post_debootstrap_tweaks__g68_plus_roceos() {
 	display_alert "G68 Plus board extension" "$EXTENSION" "info"
@@ -21,15 +25,10 @@ function post_post_debootstrap_tweaks__g68_plus_roceos() {
 	local payload="${USERPATCHES_PATH}/overlay/roceos-payload.tar.gz"
 	local stage=""
 
-	# ── 可选：roceos 网页后台（有载荷才装，指纹钉死）──────────────
+	# ── roceos 网页后台（有载荷才装，指纹钉死）──────────────
 	if [[ -f "$payload" ]]; then
-		local want_sha=""
-		[[ -f "${USERPATCHES_PATH}/official-roceos.txt" ]] && \
-			want_sha="$(grep -oP 'payload_sha256=\K[0-9a-f]+' "${USERPATCHES_PATH}/official-roceos.txt" | head -1)"
-		if [[ -n "$want_sha" ]]; then
-			echo "${want_sha}  ${payload}" | sha256sum -c - || \
-				exit_with_error "roceos payload sha256 mismatch (official-roceos.txt 不一致)"
-		fi
+		echo "${ROCEOS_PAYLOAD_SHA256}  ${payload}" | sha256sum -c - || \
+			exit_with_error "roceos payload sha256 mismatch (official-roceos.txt 不一致)"
 		stage="$(mktemp -d)"
 		tar xzf "$payload" -C "$stage"
 		for f in opt/roceos/roceos opt/roceos/www/index.html \

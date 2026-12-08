@@ -31,6 +31,13 @@ run sh -c 'for k in KERNEL_CONFIGURE=no BOARD=g68-plus BRANCH=current RELEASE= B
 # 且镜像门禁必须在补 armbianEnv 后用 --mounts 模式（技能 SOP §6）。
 # 2026-12-08 CI 踩过（照抄兄弟仓 GG 的已验证装配）。
 run sh -c 'grep -q "docker/setup-qemu-action" .github/workflows/build.yml && grep -q "verify-image-gate.sh --mounts" .github/workflows/build.yml && grep -q "rootdev=UUID" .github/workflows/build.yml'
+# CI 静态自证：标准五 job 链必须齐全。upstream（框架跟踪）+ roceos（官方在线跟版）
+# 是"持续跟上官方"的标准能力，四兄弟仓全有；j86 初版漏掉这两个 job 被用户当场指出。
+# 缺任一 job / 缺跟版脚本 / 缺两处 pin / last-upstream-sha 非纯 SHA ⇒ 红。
+run sh -c 'for j in upstream roceos dtb build release; do grep -q "^  $j:" .github/workflows/build.yml || exit 1; done'
+run sh -c 'grep -q "check-roceos.py" .github/workflows/build.yml && grep -q "roceos-sync.py" .github/workflows/build.yml && grep -q "payload_url" .github/workflows/build.yml'
+run sh -c 'grep -q "ROCEOS_PAYLOAD_SHA256" extensions/g68-plus-roceos.sh && grep -q "^version:" official-roceos.txt && grep -q "\"j86\"" tools/roceos-sync.py'
+run sh -c 'python3 -c "import re,sys; s=open(\"last-upstream-sha\").read().strip(); sys.exit(0 if re.fullmatch(r\"[0-9a-f]{40}\", s) else 1)"'
 echo
 if [[ "$FAIL" == 0 ]]; then
   echo "==== ✅ 所有本地门禁通过 ===="

@@ -1,4 +1,22 @@
-# roceos 载荷指纹唯一真源（可选：无载荷则出最小可行镜像）
-# payload_sha256= 由 CI 跟版写入；当前未获取官方 G68plus 载荷，留空表示 optional
-payload_sha256=
-source=optional
+# 本仓镜像内置的 roceos（iNextOS 网页后台）版本 —— 由 .github/workflows/build.yml 的 roceos job 自动维护。
+# 本文件是载荷 pin 的唯一真源：workflow 构建时从这里读 payload_url/payload_sha256；
+# 扩展里的 ROCEOS_PAYLOAD_SHA256 必须与之同值（CI 有断言）。
+# 查版本：GET http://update.roceos.com:14380/api/v1/updates/check?version=<当前>&channel=stable_arm&arch=arm64
+# 取包：  GET http://update.roceos.com:14380/api/v1/updates/packages/<filename>（sha256 由接口给，脚本会校验）
+# 重建：  python3 tools/roceos-sync.py --repo j86（四仓各一份，只用 GITHUB_TOKEN）
+# 别手改 version/payload_sha256/payload_url —— 下次同步会覆盖；要钉死请停用 sync 工作流。
+#
+# 载荷来源：roceos 是板无关的 arm64 网页后台（不含板级 DTS），G68plus 与兄弟仓共用同一
+# 官方在线通道。初始版本复用 GG 仓已发布并校验的 3.0.15 载荷；后续由 roceos job 自动跟版，
+# 首版差速重建后 payload_url 会切到本仓 linyueweia/j86 的 release（脚本自动改写）。
+# 为什么不跟 last-upstream-sha：roceos 不在 armbian-easepi 框架里，走自己的在线升级服务器。
+
+version: 3.0.15
+channel: stable_arm（设备显示「稳定版」）
+arch: arm64
+payload: roceos-payload-3.0.15
+payload_url: https://github.com/linyueweia/GG/releases/download/roceos-payload-3.0.15/roceos-payload.tar.gz
+payload_sha256: cc645987c8a356644a509a50646effe4205f70c5cb85d1ce900a9e7c0a41db75
+roceos_sha256: 5afe4eebf217901265304a72d62a41f63cccb069d0572cbcd5794a1242e226bc
+roceos_size: 80566408
+synced_from: http://update.roceos.com:14380/api/v1/updates/packages/roceos-v3.0.15-arm64.tar.gz

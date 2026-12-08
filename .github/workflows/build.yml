@@ -1,25 +1,22 @@
-name: Build iNextOS for NSY G68 Plus（上游跟踪 / DTB 快验 / 整机构建 / 镜像自证 / Release）
+name: Build iNextOS for NSY G68 Plus（单一工作流：上游跟踪 / roceos 跟版 / DTB 快验 / 构建）
 
 on:
   workflow_dispatch:
     inputs:
       task:
-        description: "任务：auto=全链 / dtb=只快验 / build=只构建"
+        description: "任务：auto=全链 / check=只检查与跟版不构建 / build=只构建 / dtb=只快验"
         required: true
         default: auto
         type: choice
-        options: [auto, dtb, build]
+        options: [auto, check, build, dtb]
   push:
     branches: [main]
-    paths:
-      - 'config/**'
-      - 'patch/**'
-      - 'extensions/**'
-      - 'tools/**'
-      - 'factory/**'
-      - '.github/workflows/build.yml'
+    paths-ignore:
+      # 仅自动记录上游指纹的提交：镜像内容不变，无需重建
+      - 'last-upstream-sha'
   schedule:
-    - cron: '17 2 * * *'   # 每日跟上游框架 / DDR / PCIe 凭据
+    # 每日 03:00（CST / UTC+8）：上游跟踪 → roceos 跟版 → DTB 快验 → 构建（按需）
+    - cron: '0 19 * * *'
 
 concurrency:
   group: j86-ci-${{ github.ref }}
@@ -36,7 +33,141 @@ env:
   KERNEL_BRANCH: rk-6.1-rkr5.1
 
 jobs:
-  # ── DTB 快验：三道门禁 + 内核树同款 dtc 编译，全绿才进整机 ──────────
+  # ── ① 上游框架跟踪（jjm2473/armbian-easepi @ easepi-v26.02）────────────────────
+  upstream:
+    name: 上游跟踪（armbian-easepi @ easepi-v26.02）
+    runs-on: ubuntu-24.04
+    if: github.event_name != 'workflow_dispatch' || inputs.task == 'auto' || inputs.task == 'check'
+    outputs:
+      changed: ${{ steps.cmp.outputs.changed }}
+      sha: ${{ steps.cmp.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: 比对上游 HEAD 与仓内记录的指纹
+        id: cmp
+        # 必须带 token：共享 runner 出口 IP 匿名调 api.github.com 会被打到 403，
+        # 本 job 一红下游就 skipped。token 走 env，不嵌进 run 文本。
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          UP=$(curl -fsSL --retry 3 --retry-delay 2 \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/jjm2473/armbian-easepi/branches/easepi-v26.02" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"]["sha"])')
+          OLD=$(cat last-upstream-sha 2>/dev/null | tr -d '\n' || echo none)
+          echo "上游 easepi-v26.02 HEAD : $UP"
+          echo "本仓库记录的指纹         : $OLD"
+          if [ "$UP" = "$OLD" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "上游无变化 ⇒ 本次不因上游触发构建。"
+          else
+            echo "changed=true"  >> "$GITHUB_OUTPUT"
+            echo "sha=$UP"       >> "$GITHUB_OUTPUT"
+            echo "上游已更新 ⇒ 本次构建最新框架。"
+          fi
+
+      - name: 记录新的上游指纹（手动「只检查」模式不写回）
+        if: steps.cmp.outputs.changed == 'true' && (github.event_name != 'workflow_dispatch' || inputs.task != 'check')
+        run: |
+          set -eu
+          echo "${{ steps.cmp.outputs.sha }}" > last-upstream-sha
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add last-upstream-sha
+          git commit -m "chore: 记录上游框架指纹 ${{ steps.cmp.outputs.sha }} [skip ci]"
+          git push origin HEAD:${{ github.ref_name }}
+
+  # ── ② roceos 跟版（跟官方在线升级通道，不跟固件镜像里的版本）──────────────────
+  roceos:
+    name: roceos 跟版（核对 → 重建载荷 → 发 release → 改两处 pin）
+    needs: upstream
+    if: |
+      always() && !cancelled()
+      && (github.event_name != 'workflow_dispatch' || inputs.task == 'auto' || inputs.task == 'check')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      new: ${{ steps.sync.outputs.new }}
+      version: ${{ steps.ver.outputs.version }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # upstream 可能刚推了 last-upstream-sha，取最新提交再改 pin
+          ref: ${{ github.ref_name }}
+
+      - name: 核对「镜像内置版本」vs 官方 stable_arm/arm64
+        id: ver
+        run: |
+          set +e
+          python3 tools/check-roceos.py --pinned official-roceos.txt --summary "$GITHUB_STEP_SUMMARY"
+          rc=$?
+          # 0=一致 1=落后（下一步自动跟版，这里不判红）2=输入/网络错误 ⇒ 红
+          case "$rc" in
+            0|1) ;;
+            *) echo "!! roceos 版本核对失败（rc=$rc）"; exit "$rc" ;;
+          esac
+          v=$(sed -n 's/^version:[[:space:]]*//p' official-roceos.txt | head -1)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "镜像内置 roceos = ${v}"
+
+      - name: 跟版（下官方包 → 按安装映射重建载荷 → 改两处 pin）
+        id: sync
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.task != 'check' }}
+        run: |
+          set +e
+          python3 tools/roceos-sync.py --repo j86
+          rc=$?
+          # 0=已最新 10=已重建并改好 pin 2=输入/网络/校验失败
+          case "$rc" in
+            0)  echo "已是最新，无需重建"; echo "new=0" >> "$GITHUB_OUTPUT" ;;
+            10) echo "new=1" >> "$GITHUB_OUTPUT" ;;
+            *)  echo "!! 跟版失败（rc=$rc）"; exit "$rc" ;;
+          esac
+
+      - name: 发本仓 release + 提交 pin + 推回主干
+        if: steps.sync.outputs.new == '1'
+        run: |
+          set -eu
+          . ./.roceos-sync.env
+          echo "新版本 $NEW_VERSION | 载荷 sha256=$NEW_SHA | roceos=$ROCEOS_SHA"
+          ls -l roceos-payload.tar.gz
+
+          if gh release view "$NEW_TAG" >/dev/null 2>&1; then
+            gh release upload "$NEW_TAG" roceos-payload.tar.gz --clobber
+          else
+            NOTE="官方包 $PKG_FILENAME（已按接口给的 sha256/size 校验）; roceos sha256=$ROCEOS_SHA; 由 build.yml 的 roceos job 自动生成"
+            gh release create "$NEW_TAG" roceos-payload.tar.gz \
+              --title "roceos 载荷 $NEW_VERSION" \
+              --notes "$NOTE"
+          fi
+
+          # 只 add 跟版脚本真正会改的两个文件。绝不能把 .github/workflows/** 带进这次
+          # 推送 —— GITHUB_TOKEN 没有 workflows 权限，带上必被 GitHub 拒。
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add extensions/g68-plus-roceos.sh official-roceos.txt
+          if git diff --cached --quiet; then
+            echo "pin 没有变化（可能已同步过），跳过提交"
+          else
+            if git diff --cached --name-only | grep -qE '^\.github/workflows/'; then
+              echo "!! 这次提交会改到 workflow（GITHUB_TOKEN 无 workflows 权限 ⇒ 推送必被拒）:"
+              git diff --cached --name-only | grep -E '^\.github/workflows/'
+              exit 1
+            fi
+            git commit -m "chore(roceos): 跟官方 $NEW_VERSION —— 载荷重建 + pin 同步（自动）"
+            git push origin HEAD:${GITHUB_REF_NAME}
+          fi
+
+          echo "下游 build 将使用刚推送的提交（ref=${GITHUB_REF_NAME}）"
+
+  # ── ③ DTB 快验：三道门禁 + 内核树同款 dtc 编译，全绿才进整机 ──────────
   dtb:
     name: DTB 快验（板级判据 + 控制台门禁 + 真实编译）
     if: |
@@ -122,9 +253,12 @@ jobs:
   # ── 整机构建：iNextOS 框架整机构建 + 镜像启动/挂根闭环自证 ──────────
   build:
     name: 整机构建 + 镜像自证
-    needs: [dtb]
+    needs: [upstream, roceos, dtb]
     if: |
-      (github.event_name != 'workflow_dispatch' || inputs.task == 'auto' || inputs.task == 'build')
+      always() && !cancelled()
+      && needs.dtb.result != 'failure'
+      && (github.event_name != 'workflow_dispatch' || inputs.task == 'auto' || inputs.task == 'build')
+      && (github.event_name != 'schedule' || needs.upstream.outputs.changed == 'true' || needs.roceos.outputs.new == '1')
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -152,6 +286,29 @@ jobs:
           cp j86/extensions/g68-plus-roceos.sh "$F/extensions/"
           # 扩展白名单必须含 g68-plus-roceos（skill 10.5）
           grep -q 'g68-plus-roceos' "$F/extensions/g68-plus-roceos.sh"
+
+      - name: Fetch roceos web-UI payload into userpatches/overlay
+        # 官方 iNextOS 镜像自带 roceos 网页后台，本仓经 userpatches/overlay
+        # 交给 g68-plus-roceos 扩展在构建阶段装进镜像。
+        # pin 只存两处：official-roceos.txt（真源）+ 扩展里的 ROCEOS_PAYLOAD_SHA256（构建期自证）。
+        run: |
+          set -e
+          PIN=j86/official-roceos.txt
+          URL=$(sed -n 's/^payload_url:[[:space:]]*//p' "$PIN" | head -1)
+          SHA=$(sed -n 's/^payload_sha256:[[:space:]]*//p' "$PIN" | head -1)
+          [ -n "$URL" ] && [ -n "$SHA" ] || { echo "!! $PIN 缺 payload_url / payload_sha256"; exit 1; }
+          # 两处 pin 必须同值（漂移即红，别等到镜像自证才发现）
+          grep -qF "$SHA" j86/extensions/g68-plus-roceos.sh \
+            || { echo "!! 扩展里的 ROCEOS_PAYLOAD_SHA256 与 $PIN 不一致"; exit 1; }
+          echo "载荷 $URL"
+          echo "期望 sha256 $SHA"
+          mkdir -p build-framework/userpatches/overlay
+          # 下载会静默截断 ⇒ 重试 + sha 双校验（GG/T68M 线实测）
+          curl -fsSL --retry 3 --retry-delay 2 -o build-framework/userpatches/overlay/roceos-payload.tar.gz "$URL"
+          echo "$SHA  build-framework/userpatches/overlay/roceos-payload.tar.gz" | sha256sum -c -
+          # 框架只加载【可执行】的扩展脚本，权限不对会被静默跳过
+          chmod +x build-framework/extensions/*.sh
+          ls -lh build-framework/userpatches/overlay
 
       # 以下 QEMU/free-space/compile 参数严格照抄兄弟仓 GG 的已验证 CI 装配：
       # setup-qemu-action 先在 runner 注册 binfmt_misc，Armbian 框架检测到

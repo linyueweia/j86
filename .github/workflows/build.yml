@@ -161,7 +161,11 @@ jobs:
             BRANCH=current \
             RELEASE=${{ env.RELEASE }} \
             BUILD_MINIMAL=yes \
+            KERNEL_CONFIGURE=no \
             ENABLE_EXTENSIONS="istorenext,g68-plus-roceos"
+          # KERNEL_CONFIGURE=no 必须显式传：框架 interactive_config_ask_kernel_configure()
+          # 见该变量为空就弹 dialog 选 kernel config，CI 无 TTY 直接 exit 43。
+          # 其余交互项由 BOARD/BRANCH/RELEASE/BUILD_MINIMAL 已覆盖，不会再弹。
           echo "===产物==="
           ls -lh output/images/
 

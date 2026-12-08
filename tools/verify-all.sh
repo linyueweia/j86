@@ -22,6 +22,10 @@ run sh -c 'sha256sum -c factory/SHA256SUMS'
 # factory/SHA256SUMS）。旧写法在 factory 子目录内执行会找不到文件，
 # 2026-12-08 CI 踩过。只匹配 run: 行，避免被注释里的警示文字误伤。
 run sh -c 'grep -q "run: cd j86 && sha256sum -c factory/SHA256SUMS" .github/workflows/build.yml && ! grep -q "run: cd j86/factory" .github/workflows/build.yml'
+# CI 静态自证：整机构建必须显式 KERNEL_CONFIGURE=no，否则 Armbian 框架
+# interactive_config_ask_kernel_configure() 在无 TTY 的 CI 弹 dialog → exit 43
+# （2026-12-08 CI 踩过）。同时确认 BOARD/BRANCH/RELEASE/BUILD_MINIMAL 都在。
+run sh -c 'for k in KERNEL_CONFIGURE=no BOARD=g68-plus BRANCH=current RELEASE= BUILD_MINIMAL=yes; do grep -q "$k" .github/workflows/build.yml || exit 1; done'
 echo
 if [[ "$FAIL" == 0 ]]; then
   echo "==== ✅ 所有本地门禁通过 ===="

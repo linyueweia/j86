@@ -43,4 +43,6 @@
 | MT7916 走哪个 PCIe slot | 三口全开，内核枚举才知实际通道 | `lspci -nn \| grep -i mediatek` |
 | RTL8367S 5 口是否全识别 | vendor 6.1 是否编入 DSA 驱动需构建确认 | `ip link` / `dmesg \| grep -i dsa` |
 | MAC 地址是否稳定 | 真件常无 mac-address，换 U-Boot 可能漂移 | `ip link` 重启后比对两次 |
+| eth0/eth1 物理口归属（WAN/LAN） | vendor 6.1 `gmac0=fe2a0000`（RGMII→RTL8367S）、`gmac1=fe010000`（SGMII）；本仓按 alias `ethernet0=&gmac0` 把 fe2a0000 钉为 eth0，但哪个 RJ45 口是 WAN 需实机看 | `ip link` + 逐个插网线看 `ethtool eth0/eth1` 的 link detected |
+| USB 口速率（USB2/USB3） | 原厂件 `usb_host0_xhci` + `combphy0 okay` 暗示 USB 口可能走 USB3；本仓暂按 `usbdrd_dwc3`(host) + u2phy0_otg(USB2 only) 配，combphy0_us okay 但未挂 USB3 phy | 插 USB3 设备看 `lsusb -t` 的 5000M/480M |
 | EEE/LPI | 已在 DTS 双保险关闭（gmac0/gmac1 各加 `snps,eee-disabled` + `eee-broken-1000t`，skill 10.7）；本板是 fixed-link 接 RTL8367S 无独立 PHY 节点，MAC 侧禁用是主手段。用户态不得有 EEE 关闭件（扩展脚本反断言） | `ethtool --show-eee eth0`（确认 EEE off）；`dmesg \| grep -i lpi` 无 LPI 唤醒错误 |

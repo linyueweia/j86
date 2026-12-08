@@ -18,8 +18,9 @@ BOOTFS_TYPE="fat"
 # 官方 iNextOS 不装 NetworkManager：NM 会给 LAN 桥端口跑 DHCP 导致 SSH 失联（skill 10.8）
 declare -g NETWORKING_STACK="none"
 
-# 网口身份：gmac0=fe010000, gmac1=fe2a0000（与 DTS eth_order 一致，单一真源）
-G68_ETH_ORDER="fe010000.ethernet,fe2a0000.ethernet"
+# 网口身份：vendor 6.1 事实 gmac0=fe2a0000, gmac1=fe010000（rk3568.dtsi label）
+# 与 DTS eth_order / alias ethernet0=&gmac0 自洽：fe2a0000 → eth0（单一真源）
+G68_ETH_ORDER="fe2a0000.ethernet,fe010000.ethernet"
 
 # U-Boot：H68K/RK3568 同源板用 radxa-e25-rk3568_defconfig（iNextOS 官方件，
 # 见 config/boards/hinlink-h68k.csc.reference）。PCIe 拆分支持见 boot/README.md 门禁项。

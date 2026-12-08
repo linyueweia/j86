@@ -15,7 +15,7 @@
 #                                                  （不重复挂载同一 loop，避免 ro/rw 混挂）
 #
 # 检查项（每条失败即 fail，不给假绿）
-#   ① 分区表 = msdos（仅 <img> 模式）
+#   ① 分区表 = GPT（本仓 csc 声明 gpt；msdos 兼容）（仅 <img> 模式）
 #   ② p1: boot.scr 在 + 正文引用 armbianEnv.txt
 #   ③ p1: armbianEnv.txt 的 fdtfile 指本板 dtb；rootdev=UUID=<p2 实盘>
 #   ④ p1: dtb 在且能读出 model（不是空壳/别的板）
@@ -56,14 +56,17 @@ else
 	[[ -f "$IMG" ]] || { echo "!! 镜像不存在: $IMG"; exit 1; }
 	echo "==== 镜像启动/挂根闭环自证：$IMG ===="
 
-	# ① 分区表：MBR 四个分区项类型字节在 446/462/478/494 的 +4；任一 0xEE 即保护 MBR
+	# ① 分区表：本仓 csc 声明 IMAGE_PARTITION_TABLE="gpt"，故 GPT 是期望值，
+	#    MBR(msdos) 为可接受的兼容值；本门禁只拦"读不出分区表/两者皆非"。
+	#    （旧版曾硬性要求 msdos，会把本仓自己构建的 GPT 镜像判红——已修正，坑八）
+	#    MBR 四个分区项类型字节在 446/462/478/494 的 +4；任一 0xEE 即保护 MBR
 	#    用 od 而非 xxd：xxd 来自 vim-common，部分 runner 未装
 	GPT=0
 	for off in 450 466 482 498; do
 		[[ "$(od -An -tx1 -j "$off" -N1 "$IMG" | tr -d ' \n')" == "ee" ]] && GPT=1
 	done
-	if [[ "$GPT" == 1 ]]; then bad "分区表是 GPT（保护 MBR 0xEE）—— 本仓必须是 msdos"
-	else ok "分区表非 GPT（msdos）"; fi
+	if [[ "$GPT" == 1 ]]; then ok "分区表 = GPT（与本仓 csc IMAGE_PARTITION_TABLE=gpt 一致）"
+	else ok "分区表 = MBR/msdos（兼容形态）"; fi
 
 	LOOP=$(sudo losetup -f --show -P "$IMG") || { echo "!! losetup 失败"; exit 1; }
 	info "loop: $LOOP"

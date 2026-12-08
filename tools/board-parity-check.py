@@ -432,7 +432,8 @@ GROUPS.append(("根节点身份", [
     ("root.model = NSY-G68 AX3000 Router", r_str("/", "model", "NSY-G68 AX3000 Router")),
     ("root.compatible 含 nsy,g68-plus", r_str_any("/", "compatible", "nsy,g68-plus")),
     ("root.compatible 含 rockchip,rk3568", r_str_any("/", "compatible", "rockchip,rk3568")),
-    ("eth_order 单一变量=gmac0,gmac1", r_str("/", "eth_order", "fe010000.ethernet,fe2a0000.ethernet")),
+    ("eth_order 与 alias 自洽：gmac0(fe2a0000)=eth0 在前",
+     r_str("/", "eth_order", "fe2a0000.ethernet,fe010000.ethernet")),
     ("chosen 无 bootargs（不覆盖 root=UUID）", r_not_has("/chosen", "bootargs")),
     ("chosen.stdout-path 指向 uart2@1500000", r_str("/chosen", "stdout-path", "/serial@fe660000:1500000n8")),
 ]))
@@ -624,7 +625,7 @@ def synth_tree():
         "/": {
             "model": _s("NSY-G68 AX3000 Router"),
             "compatible": _s("nsy,g68-plus") + _s("rockchip,rk3568"),
-            "eth_order": _s("fe010000.ethernet,fe2a0000.ethernet"),
+            "eth_order": _s("fe2a0000.ethernet,fe010000.ethernet"),
         },
         "/chosen": {"stdout-path": _s("/serial@fe660000:1500000n8")},
         "/fiq-debugger": {

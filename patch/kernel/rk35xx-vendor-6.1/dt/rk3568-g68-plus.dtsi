@@ -21,8 +21,10 @@
 #include "rk3568.dtsi"
 
 / {
-	/* ROCEOS-BRINGUP: G68plus 双口 = gmac0(RGMII→RTL8367S) + gmac1(SGMII→RTL8367S) */
-	eth_order = "fe010000.ethernet,fe2a0000.ethernet";
+	/* ROCEOS-BRINGUP: G68plus 双口 = gmac0(RGMII→RTL8367S) + gmac1(SGMII→RTL8367S)。
+	 * vendor 6.1 事实：gmac0=fe2a0000、gmac1=fe010000（rk3568.dtsi label）。
+	 * eth_order 必须与 alias ethernet0=&gmac0 自洽：fe2a0000 在前即 eth0。 */
+	eth_order = "fe2a0000.ethernet,fe010000.ethernet";
 
 	aliases {
 		ethernet0 = &gmac0;

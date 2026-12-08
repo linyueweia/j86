@@ -17,7 +17,7 @@
 
 # 载荷 sha256（必须与 official-roceos.txt 的 payload_sha256 同值，CI 有断言）。
 # 由 tools/roceos-sync.py 跟版时自动改写这唯一一行——勿手改。
-ROCEOS_PAYLOAD_SHA256="cc645987c8a356644a509a50646effe4205f70c5cb85d1ce900a9e7c0a41db75"
+ROCEOS_PAYLOAD_SHA256="446ccc2565070bc35f027bcee7eb85649cf4eb7f44386a9c4d0465c57473f25c"
 
 function post_post_debootstrap_tweaks__g68_plus_roceos() {
 	display_alert "G68 Plus board extension" "$EXTENSION" "info"

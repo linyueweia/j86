@@ -151,37 +151,96 @@ jobs:
           # 扩展白名单必须含 g68-plus-roceos（skill 10.5）
           grep -q 'g68-plus-roceos' "$F/extensions/g68-plus-roceos.sh"
 
+      # 以下 QEMU/free-space/compile 参数严格照抄兄弟仓 GG 的已验证 CI 装配：
+      # setup-qemu-action 先在 runner 注册 binfmt_misc，Armbian 框架检测到
+      # /proc/sys/fs/binfmt_misc/qemu-aarch64 已存在就跳过 update-binfmts
+      # （qemu-static.sh:147），否则 GitHub-hosted runner 的容器无权限挂载
+      # binfmt_misc → exit 1（2026-12-08 CI 踩过）。
+      - name: Set up QEMU (binfmt_misc for arm64 cross-build)
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64,arm
+          cache-image: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          sudo apt-get clean
+          df -h /
+
       - name: 整机构建
         run: |
           set -e
           cd build-framework
-          # ENABLE_EXTENSIONS 白名单；BUILD_MINIMAL=yes 与官方 minimal 同口径
+          # 注释放整条命令之前：放进 "\" 续行之间会把后续参数整段注释掉（GG 踩过）
+          # KERNEL_CONFIGURE=no：框架见该变量为空就弹 dialog，CI 无 TTY 直接 exit 43
+          # BUILD_DESKTOP=no / COMPRESS_OUTPUTIMAGE：与 GG 官方 minimal 同口径，
+          #   后续 post-process 要挂载镜像改 armbianEnv，故此处只出 sha,img 不预压 xz
           ./compile.sh build \
             BOARD=g68-plus \
             BRANCH=current \
             RELEASE=${{ env.RELEASE }} \
             BUILD_MINIMAL=yes \
+            BUILD_DESKTOP=no \
             KERNEL_CONFIGURE=no \
+            COMPRESS_OUTPUTIMAGE="sha,img" \
+            SHARE_LOG=yes \
+            EXPERT=yes \
             ENABLE_EXTENSIONS="istorenext,g68-plus-roceos"
-          # KERNEL_CONFIGURE=no 必须显式传：框架 interactive_config_ask_kernel_configure()
-          # 见该变量为空就弹 dialog 选 kernel config，CI 无 TTY 直接 exit 43。
-          # 其余交互项由 BOARD/BRANCH/RELEASE/BUILD_MINIMAL 已覆盖，不会再弹。
           echo "===产物==="
           ls -lh output/images/
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # 镜像闭环：照抄兄弟仓 GG 的「挂载 → 补 armbianEnv → --mounts 门禁 → 卸载」顺序。
+      # 技能 SOP §6：必须在写完 rootdev 之后、卸载分区之前调用门禁；
+      # 裸 <img> 模式下门禁第③项会看到框架默认 armbianEnv（fdtfile 可能不是本板、
+      # rootdev 可能是占位符），所以先补再验。
       - name: 镜像启动/挂根闭环自证（8 项）
         run: |
           set -e
           IMG=$(ls build-framework/output/images/*_minimal.img 2>/dev/null | head -1)
           [[ -n "$IMG" ]] || { echo "!! 未找到 _minimal 镜像"; exit 1; }
-          echo "镜像: $IMG"
-          sudo bash j86/tools/verify-image-gate.sh "$IMG"
+          echo "镜像: $IMG"; ls -lh "$IMG"
+          case "$IMG" in *_minimal*) ;; *) echo "!! 镜像名不含 _minimal：BUILD_MINIMAL 未生效"; exit 1 ;; esac
 
-      - name: 出包核对（体积 + sha256）
+          LOOP=$(sudo losetup -f --show -P "$IMG")
+          echo "loop: $LOOP"
+          sudo mkdir -p /mnt/ib /mnt/ip
+          sudo mount "${LOOP}p1" /mnt/ib
+          sudo mount "${LOOP}p2" /mnt/ip
+          ROOT_UUID=$(sudo blkid -s UUID -o value "${LOOP}p2")
+          echo "p2 UUID: $ROOT_UUID"; [[ -n "$ROOT_UUID" ]] || { echo "!! p2 无 UUID"; exit 1; }
+
+          ENV=/mnt/ib/armbianEnv.txt
+          if [ -f "$ENV" ]; then
+            grep -q '^fdtfile=' "$ENV" || echo "fdtfile=rockchip/rk3568-g68-plus.dtb" | sudo tee -a "$ENV" >/dev/null
+            grep -q '^rootdev=' "$ENV" || echo "rootdev=UUID=${ROOT_UUID}" | sudo tee -a "$ENV" >/dev/null
+          else
+            {
+              echo "verbosity=1"; echo "bootlogo=false"; echo "console=both"
+              echo "overlay_prefix=rk35xx"
+              echo "fdtfile=rockchip/rk3568-g68-plus.dtb"
+              echo "rootdev=UUID=${ROOT_UUID}"; echo "rootfstype=ext4"
+            } | sudo tee "$ENV" >/dev/null
+          fi
+          echo "--- armbianEnv.txt ---"; cat "$ENV"
+
+          sudo bash j86/tools/verify-image-gate.sh --mounts /mnt/ib /mnt/ip
+          sudo sync
+          sudo umount /mnt/ip
+          sudo umount /mnt/ib
+          sudo losetup -d "$LOOP"
+
+      - name: 出包核对（压缩 + sha256）
         run: |
           set -e
           cd build-framework/output/images
-          sha256sum *.img *.img.xz 2>/dev/null || true
+          IMG=$(ls *_minimal.img 2>/dev/null | head -1)
+          [[ -n "$IMG" ]] || { echo "!! 无 _minimal.img 可压缩"; exit 1; }
+          # COMPRESS_OUTPUTIMAGE=sha,img 只出裸镜像；此处统一压一次 xz（唯一一次）
+          sudo xz -T0 -k "$IMG"
+          sha256sum *_minimal.img *_minimal.img.xz 2>/dev/null || true
           du -sh .
 
       - name: 上传镜像

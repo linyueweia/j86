@@ -26,6 +26,11 @@ run sh -c 'grep -q "run: cd j86 && sha256sum -c factory/SHA256SUMS" .github/work
 # interactive_config_ask_kernel_configure() 在无 TTY 的 CI 弹 dialog → exit 43
 # （2026-12-08 CI 踩过）。同时确认 BOARD/BRANCH/RELEASE/BUILD_MINIMAL 都在。
 run sh -c 'for k in KERNEL_CONFIGURE=no BOARD=g68-plus BRANCH=current RELEASE= BUILD_MINIMAL=yes; do grep -q "$k" .github/workflows/build.yml || exit 1; done'
+# CI 静态自证：整机构建前必须 docker/setup-qemu-action 注册 binfmt_misc，
+# 否则 GitHub-hosted runner 容器无权限挂载 binfmt_misc → exit 1；
+# 且镜像门禁必须在补 armbianEnv 后用 --mounts 模式（技能 SOP §6）。
+# 2026-12-08 CI 踩过（照抄兄弟仓 GG 的已验证装配）。
+run sh -c 'grep -q "docker/setup-qemu-action" .github/workflows/build.yml && grep -q "verify-image-gate.sh --mounts" .github/workflows/build.yml && grep -q "rootdev=UUID" .github/workflows/build.yml'
 echo
 if [[ "$FAIL" == 0 ]]; then
   echo "==== ✅ 所有本地门禁通过 ===="

@@ -131,9 +131,20 @@ EOF
 	grep -q 'fe010000.ethernet' "${SDCARD}/etc/udev/rules.d/70-persistent-net.rules" || \
 		{ display_alert "net udev rules wrong" "$EXTENSION" "err"; fail=1; }
 	# EEE 反断言：EEE/LPI 已在 DTS 侧关闭（snps,eee-disabled + eee-broken-1000t），
-	# 镜像里不得出现任何用户态 EEE 关闭件（skill 10.7：用户态脚本不可靠且与官方口径不符）
-	if find "${SDCARD}/etc" -type f \( -iname '*eee*' -o -iname '*ethtool*' \) 2>/dev/null | grep -qiE 'eee|ethtool'; then
-		display_alert "用户态 EEE/ethtool 关闭件存在（应由 DTS 关闭）" "$EXTENSION" "err"; fail=1
+	# 不得靠用户态脚本关闭（skill 10.7：用户态脚本不可靠且与官方口径不符）。
+	# 判据只查【构建注入源】userpatches/overlay 里我们自己塞进去的散文件，
+	# 且用内容匹配（真执行 ethtool 关 EEE 才算）；不可全盘扫 ${SDCARD}/etc ——
+	# Debian/Armbian 自带 ethtool 的 completion/man 等文件会被 -iname '*ethtool*'
+	# 命中，把系统件误判成关闭件（2026-12-08 CI exit 43 的根因，GG 已验证扩展无此误判）。
+	local eee_offenders=""
+	if [[ -d "${USERPATCHES_PATH}/overlay" ]]; then
+		while IFS= read -r -d '' f; do
+			grep -qIE 'ethtool[[:space:]].*(--set-eee|-s[[:space:]].*eee|eee[[:space:]]+off)' "$f" 2>/dev/null \
+				&& eee_offenders+="$(basename "$f") "
+		done < <(find "${USERPATCHES_PATH}/overlay" -type f ! -name 'roceos-payload.tar.gz' -print0 2>/dev/null)
+	fi
+	if [[ -n "$eee_offenders" ]]; then
+		display_alert "用户态 EEE 关闭件存在（应由 DTS 关闭）: ${eee_offenders}" "$EXTENSION" "err"; fail=1
 	fi
 	[[ $fail == 0 ]] || exit_with_error "g68-plus roceos customization self-check failed"
 	rm -rf "$stage"

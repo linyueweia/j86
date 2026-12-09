@@ -75,7 +75,7 @@ j86/
 1. **DDR 固件**：上电串口/HDMI 全无输出 → 从真机 eMMC 前 16MB 提取 DDR 固件与 rkbin 候选逐字节比对（见 `boot/README.md`）。
 2. **U-Boot PCIe 拆分**：原厂注释明确开错版本会挂死；当前用 `radxa-e25-rk3568_defconfig`，需串口打点验证。
 3. **MT7916 slot**：三路 PCIe 全开，实际接哪个 slot 由 `lspci` 确认；WL_REG_ON 上电已配。
-4. **RTL8367S 5 口**：确认 vendor 6.1 是否编入 RTL8367S DSA 驱动；`ip link` 看 5 口是否全识别。
+4. **RTL8367S 交换**：当前方案为私有驱动 `realtek,rtl8367s` + gmac0(RGMII)/gmac1(SGMII) 双 fixed-link，5 个 RJ45 在芯片内部透明交换，Linux **只见 eth0/eth1 两个 netdev，不产生 5 个独立网口**（要 5 独立口需改 DSA 方案，属另一路线，本仓不采用）。待实机确认：两条上行均 link up 且各跑满 1Gbps、哪个 RJ45 是 WAN。
 5. **NVMe**：确认 M.2 固态被枚举（`nvme list`），作为数据盘挂载。
 6. **MAC 稳定性**：真件常无 mac-address，重启后比对 `ip link` 是否漂移。
 
@@ -84,9 +84,10 @@ j86/
 ```bash
 cat /proc/device-tree/model                 # NSY-G68 AX3000 Router（不是同 SoC 别的机器）
 cat /proc/cmdline                            # root=UUID=<p2>，无 PARTUUID 占位
-ip link                                      # 双口 + 5 口交换；MAC 重启后稳定
+ip link                                      # 只见 eth0/eth1 两个 netdev；5 口透明交换不独立成口；MAC 重启后稳定
+ethtool eth0 && ethtool eth1                 # 两条上行均 1000Mb/s full duplex（双 G 满速）
 ethtool --show-eee eth0                      # EEE 应为 off（确认 LPI 坑已关）
-dmesg | grep -iE 'dsa|rtl8367'              # RTL8367S 交换驱动 probe
+dmesg | grep -i rtl8367                      # RTL8367S 私有驱动 probe（非 DSA）
 lspci -nn | grep -iE 'mediatek|nvme'        # MT7916 WiFi + M.2 NVMe 枚举
 ip link show wlan0                           # WiFi 出接口
 dmesg | grep -i mt7915                       # 无 firmware failed

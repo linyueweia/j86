@@ -41,7 +41,7 @@
 | 项 | 为什么静态判断不了 | 验收命令 |
 |---|---|---|
 | MT7916 走哪个 PCIe slot | 三口全开，内核枚举才知实际通道 | `lspci -nn \| grep -i mediatek` |
-| RTL8367S 5 口是否全识别 | vendor 6.1 是否编入 DSA 驱动需构建确认 | `ip link` / `dmesg \| grep -i dsa` |
+| RTL8367S 双上行是否满速 | A 现状为私有驱动 `realtek,rtl8367s` + 双 fixed-link，透明交换，Linux 只见 eth0/eth1（非 5 独立口、非 DSA）；待实机确认两条上行各 1Gbps | `ethtool eth0` / `ethtool eth1` / `dmesg \| grep -i rtl8367` |
 | MAC 地址是否稳定 | 真件常无 mac-address，换 U-Boot 可能漂移 | `ip link` 重启后比对两次 |
 | eth0/eth1 物理口归属（WAN/LAN） | vendor 6.1 `gmac0=fe2a0000`（RGMII→RTL8367S）、`gmac1=fe010000`（SGMII）；本仓按 alias `ethernet0=&gmac0` 把 fe2a0000 钉为 eth0，但哪个 RJ45 口是 WAN 需实机看 | `ip link` + 逐个插网线看 `ethtool eth0/eth1` 的 link detected |
 | USB 口速率（USB2/USB3） | 原厂件 `usb_host0_xhci` + `combphy0 okay` 暗示 USB 口可能走 USB3；本仓暂按 `usbdrd_dwc3`(host) + u2phy0_otg(USB2 only) 配，combphy0_us okay 但未挂 USB3 phy | 插 USB3 设备看 `lsusb -t` 的 5000M/480M |

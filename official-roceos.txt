@@ -12,12 +12,12 @@
 # 首版差速重建后 payload_url 会切到本仓 linyueweia/j86 的 release（脚本自动改写）。
 # 为什么不跟 last-upstream-sha：roceos 不在 armbian-easepi 框架里，走自己的在线升级服务器。
 
-version: 3.0.21
+version: 3.0.22
 channel: stable_arm（设备显示「稳定版」）
 arch: arm64
-payload: roceos-payload-3.0.21
-payload_url: https://github.com/linyueweia/j86/releases/download/roceos-payload-3.0.21/roceos-payload.tar.gz
-payload_sha256: 15d299731e48fa3492ce6262b193afdd96e73379b977d7e1382f1e7ca904e0d1
-roceos_sha256: 25af5c9fac56c670b2310d44a7b33ec4fa27f3e8f75150b7fb45b8dc7f1bbb5b
-roceos_size: 87431272
-synced_from: http://update.roceos.com:14380/api/v1/updates/packages/roceos-v3.0.21-arm64.tar.gz
+payload: roceos-payload-3.0.22
+payload_url: https://github.com/linyueweia/j86/releases/download/roceos-payload-3.0.22/roceos-payload.tar.gz
+payload_sha256: 52fcae2f1cc272b6a6b12d346f78a59c1f772e553df611b63237fe1f7f6dd99e
+roceos_sha256: ef0d41071679816c335c5bcd3561c6e61a97a42f1db7882a311b6bc7eae6311e
+roceos_size: 87562440
+synced_from: http://update.roceos.com:14380/api/v1/updates/packages/roceos-v3.0.22-arm64.tar.gz
